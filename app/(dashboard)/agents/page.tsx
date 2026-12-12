@@ -327,11 +327,10 @@ export default function AgentsPage() {
       header: "Name",
       cell: ({ row }: { row: { original: Agent } }) => (
         <button
-          className="font-medium hover:underline text-left flex items-center gap-1"
+          className="font-medium text-primary hover:underline text-left"
           onClick={() => setDetailAgent(row.original)}
         >
           {row.original.name}
-          <ChevronRight className="h-3 w-3 text-muted-foreground" />
         </button>
       ),
     },
@@ -379,6 +378,9 @@ export default function AgentsPage() {
       id: "actions",
       cell: ({ row }: { row: { original: Agent } }) => (
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setDetailAgent(row.original)}>
+            <BookOpen className="h-4 w-4 mr-1" />Skills
+          </Button>
           <Button variant="outline" size="sm" onClick={() => { setAssignAgent(row.original); setSelectedNs("") }}>
             <Link className="h-4 w-4 mr-1" />Assign
           </Button>
