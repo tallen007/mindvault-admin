@@ -53,6 +53,17 @@ export interface AgentNamespaceEntry {
   permissions: AgentPermissions
 }
 
+export interface AgentSkill {
+  id: string
+  agentId: string
+  name: string
+  description?: string
+  content: string
+  category?: string
+  createdAt: string
+  updatedAt?: string
+}
+
 export interface Agent {
   id: string
   name: string

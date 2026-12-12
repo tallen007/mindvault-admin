@@ -6,8 +6,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { getAllAgents, getNamespaces, createAgent, createNamespace, addAgentToNamespace, removeAgentFromNamespace, deleteAgent } from "@/lib/api"
-import type { Agent, Namespace } from "@/lib/types"
+import {
+  getAllAgents, getNamespaces, createAgent, createNamespace,
+  addAgentToNamespace, removeAgentFromNamespace, deleteAgent,
+  getAgentSkills, createAgentSkill, updateAgentSkill, deleteAgentSkill,
+} from "@/lib/api"
+import type { Agent, Namespace, AgentSkill } from "@/lib/types"
 import { DataTable } from "@/components/data-table"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyInput } from "@/components/copy-input"
@@ -19,9 +23,199 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
-import { Trash2, Plus, Link, Unlink, KeyRound } from "lucide-react"
+import { Separator } from "@/components/ui/separator"
+import { Trash2, Plus, Link, Unlink, KeyRound, BookOpen, Pencil, ChevronRight } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
+// ── Skill form schema ─────────────────────────────────────────
+const skillSchema = z.object({
+  name: z.string().min(1, "Name is required").max(200),
+  content: z.string().min(1, "Content is required").max(50000),
+  description: z.string().max(500).optional(),
+  category: z.string().max(100).optional(),
+})
+type SkillForm = z.infer<typeof skillSchema>
+
+const SKILL_CATEGORIES = ["instructions", "persona", "tools", "knowledge", "context", "other"]
+
+// ── Skills panel (shown inside agent detail sheet) ────────────
+function AgentSkillsPanel({ agent, token }: { agent: Agent; token: string }) {
+  const queryClient = useQueryClient()
+  const { toast } = useToast()
+  const [skillFormOpen, setSkillFormOpen] = useState(false)
+  const [editingSkill, setEditingSkill] = useState<AgentSkill | null>(null)
+
+  const { data: skills = [], isLoading } = useQuery({
+    queryKey: ["agent-skills", agent.id],
+    queryFn: () => getAgentSkills(token, agent.id),
+    enabled: !!token,
+  })
+
+  const { register, handleSubmit, reset, setValue, formState: { errors, isSubmitting } } = useForm<SkillForm>({
+    resolver: zodResolver(skillSchema),
+  })
+
+  const openCreate = () => {
+    setEditingSkill(null)
+    reset({ name: "", content: "", description: "", category: "" })
+    setSkillFormOpen(true)
+  }
+
+  const openEdit = (skill: AgentSkill) => {
+    setEditingSkill(skill)
+    reset({ name: skill.name, content: skill.content, description: skill.description ?? "", category: skill.category ?? "" })
+    setSkillFormOpen(true)
+  }
+
+  const saveMutation = useMutation({
+    mutationFn: (data: SkillForm) => {
+      const payload = {
+        name: data.name,
+        content: data.content,
+        description: data.description || undefined,
+        category: data.category || undefined,
+      }
+      return editingSkill
+        ? updateAgentSkill(token, agent.id, editingSkill.id, payload)
+        : createAgentSkill(token, agent.id, payload)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["agent-skills", agent.id] })
+      toast({ title: editingSkill ? "Skill updated" : "Skill added" })
+      setSkillFormOpen(false)
+      setEditingSkill(null)
+      reset()
+    },
+    onError: (err) => {
+      toast({ title: "Failed to save skill", description: err instanceof Error ? err.message : "Unknown", variant: "destructive" })
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (skillId: string) => deleteAgentSkill(token, agent.id, skillId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["agent-skills", agent.id] })
+      toast({ title: "Skill deleted" })
+    },
+    onError: (err) => {
+      toast({ title: "Failed to delete skill", description: err instanceof Error ? err.message : "Unknown", variant: "destructive" })
+    },
+  })
+
+  // Group by category
+  const grouped = skills.reduce<Record<string, AgentSkill[]>>((acc, s) => {
+    const key = s.category || "uncategorized"
+    acc[key] = [...(acc[key] ?? []), s]
+    return acc
+  }, {})
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <BookOpen className="h-4 w-4 text-muted-foreground" />
+          <span className="text-sm font-medium">Skills</span>
+          <Badge variant="secondary">{skills.length}</Badge>
+        </div>
+        <Button size="sm" onClick={openCreate}>
+          <Plus className="h-3 w-3 mr-1" />Add Skill
+        </Button>
+      </div>
+
+      {isLoading && <p className="text-sm text-muted-foreground">Loading skills...</p>}
+
+      {!isLoading && skills.length === 0 && (
+        <p className="text-sm text-muted-foreground py-4 text-center border border-dashed rounded-lg">
+          No skills yet. Add one to give this agent instructions, a persona, or tools config.
+        </p>
+      )}
+
+      {Object.entries(grouped).map(([category, categorySkills]) => (
+        <div key={category} className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{category}</p>
+          {categorySkills.map((skill) => (
+            <div key={skill.id} className="border rounded-lg p-3 space-y-1 bg-muted/20">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium text-sm truncate">{skill.name}</p>
+                  {skill.description && (
+                    <p className="text-xs text-muted-foreground">{skill.description}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(skill)}>
+                    <Pencil className="h-3 w-3" />
+                  </Button>
+                  <ConfirmDialog
+                    title="Delete Skill"
+                    description={`Delete skill "${skill.name}"?`}
+                    onConfirm={() => deleteMutation.mutateAsync(skill.id)}
+                    isLoading={deleteMutation.isPending}
+                    trigger={
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive">
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    }
+                  />
+                </div>
+              </div>
+              <pre className="text-xs text-muted-foreground bg-background rounded p-2 max-h-24 overflow-auto whitespace-pre-wrap font-mono">
+                {skill.content.length > 300 ? skill.content.slice(0, 300) + "…" : skill.content}
+              </pre>
+            </div>
+          ))}
+        </div>
+      ))}
+
+      {/* Add/Edit skill dialog */}
+      <Dialog open={skillFormOpen} onOpenChange={(open) => { setSkillFormOpen(open); if (!open) { setEditingSkill(null); reset() } }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editingSkill ? "Edit Skill" : "Add Skill"}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmit((d) => saveMutation.mutate(d))} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input placeholder="e.g. System Prompt" {...register("name")} />
+              {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Category <span className="text-muted-foreground">(optional)</span></Label>
+                <Select
+                  defaultValue={editingSkill?.category ?? ""}
+                  onValueChange={(v) => setValue("category", (!v || v === "none") ? undefined : v)}
+                >
+                  <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    {SKILL_CATEGORIES.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Description <span className="text-muted-foreground">(optional)</span></Label>
+                <Input placeholder="Short summary" {...register("description")} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Content</Label>
+              <Textarea rows={8} placeholder="Skill text, instructions, config..." {...register("content")} className="font-mono text-sm" />
+              {errors.content && <p className="text-xs text-destructive">{errors.content.message}</p>}
+            </div>
+            <Button type="submit" className="w-full" disabled={isSubmitting || saveMutation.isPending}>
+              {saveMutation.isPending ? "Saving..." : editingSkill ? "Update Skill" : "Add Skill"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+// ── Main page ─────────────────────────────────────────────────
 export default function AgentsPage() {
   const { data: session } = useSession()
   const queryClient = useQueryClient()
@@ -29,6 +223,7 @@ export default function AgentsPage() {
   const [assignAgent, setAssignAgent] = useState<Agent | null>(null)
   const [selectedNs, setSelectedNs] = useState("")
   const [createOpen, setCreateOpen] = useState(false)
+  const [detailAgent, setDetailAgent] = useState<Agent | null>(null)
   const [newAgentKey, setNewAgentKey] = useState<{ name: string; apiKey: string; namespaceSlug: string } | null>(null)
 
   const token = session?.accessToken ?? ""
@@ -86,6 +281,7 @@ export default function AgentsPage() {
     mutationFn: (agentId: string) => deleteAgent(token, "", agentId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["agents-all"] })
+      if (detailAgent?.id === deleteMutation.variables) setDetailAgent(null)
       toast({ title: "Agent deleted" })
     },
     onError: (err) => {
@@ -95,7 +291,6 @@ export default function AgentsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: CreateForm) => {
-      // 1. Create a private namespace for this agent (slug: agent-<slugified-name>)
       const slug = "agent-" + data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
       const ns = await createNamespace(token, {
         slug,
@@ -104,7 +299,6 @@ export default function AgentsPage() {
         isPublic: false,
         ownerId: (session?.userId ?? "") as string,
       })
-      // 2. Create the agent scoped to that namespace
       const agent = await createAgent(token, ns.id, {
         namespaceId: ns.id,
         name: data.name,
@@ -132,7 +326,13 @@ export default function AgentsPage() {
       accessorKey: "name",
       header: "Name",
       cell: ({ row }: { row: { original: Agent } }) => (
-        <span className="font-medium">{row.original.name}</span>
+        <button
+          className="font-medium hover:underline text-left flex items-center gap-1"
+          onClick={() => setDetailAgent(row.original)}
+        >
+          {row.original.name}
+          <ChevronRight className="h-3 w-3 text-muted-foreground" />
+        </button>
       ),
     },
     {
@@ -170,13 +370,6 @@ export default function AgentsPage() {
       },
     },
     {
-      accessorKey: "id",
-      header: "Agent ID",
-      cell: ({ row }: { row: { original: Agent } }) => (
-        <span className="font-mono text-xs text-muted-foreground">{row.original.id}</span>
-      ),
-    },
-    {
       accessorKey: "createdAt",
       header: "Created",
       cell: ({ row }: { row: { original: Agent } }) =>
@@ -203,7 +396,6 @@ export default function AgentsPage() {
     },
   ]
 
-  // Namespaces not yet assigned to the selected agent
   const unassignedNamespaces = assignAgent
     ? namespaces.filter((ns) => !assignAgent.namespaceIds?.includes(ns.id))
     : []
@@ -213,7 +405,7 @@ export default function AgentsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Agents</h1>
-          <p className="text-muted-foreground mt-1">All agents across your namespaces. Use Assign to add an agent to additional namespaces.</p>
+          <p className="text-muted-foreground mt-1">All agents across your namespaces. Click an agent name to manage its skills.</p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4 mr-2" />Create Agent
@@ -221,6 +413,31 @@ export default function AgentsPage() {
       </div>
 
       <DataTable columns={columns} data={agents} isLoading={isLoading} />
+
+      {/* Agent detail sheet (skills) */}
+      <Sheet open={!!detailAgent} onOpenChange={(open) => { if (!open) setDetailAgent(null) }}>
+        <SheetContent className="w-full sm:max-w-xl overflow-y-auto">
+          {detailAgent && (
+            <>
+              <SheetHeader className="mb-4">
+                <SheetTitle className="flex items-center gap-2">
+                  <BookOpen className="h-5 w-5" />
+                  {detailAgent.name}
+                </SheetTitle>
+                {detailAgent.description && (
+                  <p className="text-sm text-muted-foreground">{detailAgent.description}</p>
+                )}
+              </SheetHeader>
+              <div className="space-y-1 mb-4">
+                <Label className="text-xs text-muted-foreground">Agent ID</Label>
+                <p className="font-mono text-xs">{detailAgent.id}</p>
+              </div>
+              <Separator className="my-4" />
+              <AgentSkillsPanel agent={detailAgent} token={token} />
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {/* Create agent sheet */}
       <Sheet open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) reset() }}>
@@ -248,7 +465,7 @@ export default function AgentsPage() {
         </SheetContent>
       </Sheet>
 
-      {/* API key reveal dialog — shown once after creation */}
+      {/* API key reveal dialog */}
       <Dialog open={!!newAgentKey} onOpenChange={(open) => { if (!open) setNewAgentKey(null) }}>
         <DialogContent>
           <DialogHeader>

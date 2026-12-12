@@ -5,6 +5,7 @@ import type {
   Memory,
   MemoryAccessLog,
   Agent,
+  AgentSkill,
   Member,
   Secret,
   SecretReveal,
@@ -327,6 +328,54 @@ export async function rotateAgentKey(
       headers: authHeaders(token),
     }
   )
+}
+
+// Agent Skills
+export async function getAgentSkills(
+  token: string,
+  agentId: string,
+  category?: string
+): Promise<AgentSkill[]> {
+  const q = category ? `?category=${encodeURIComponent(category)}` : ""
+  return apiFetch<AgentSkill[]>(`/api/agents/${agentId}/skills${q}`, {
+    headers: authHeaders(token),
+  })
+}
+
+export async function createAgentSkill(
+  token: string,
+  agentId: string,
+  data: { name: string; content: string; description?: string; category?: string }
+): Promise<AgentSkill> {
+  return apiFetch<AgentSkill>(`/api/agents/${agentId}/skills`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+}
+
+export async function updateAgentSkill(
+  token: string,
+  agentId: string,
+  skillId: string,
+  data: { name: string; content: string; description?: string; category?: string }
+): Promise<AgentSkill> {
+  return apiFetch<AgentSkill>(`/api/agents/${agentId}/skills/${skillId}`, {
+    method: "PUT",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+}
+
+export async function deleteAgentSkill(
+  token: string,
+  agentId: string,
+  skillId: string
+): Promise<void> {
+  return apiFetch<void>(`/api/agents/${agentId}/skills/${skillId}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  })
 }
 
 // Users
